@@ -694,7 +694,7 @@ def example(a_ub):
 | `src` | 源数据 | tla.vector | 数据类型：<br>B8：int8 / uint8<br>B16：int16 / float16 / bfloat16<br>B32：int32 / float32<br>B64：不支持 | 使用满寄存器；源、目标类型须符合下表。 | 必填 |
 | `target_dtype` | 目标元素类型 | 编译期 tl.dtype | 数据类型：<br>B8：int8 / uint8<br>B16：int16 / float16 / bfloat16<br>B32：int32 / float32<br>B64：不支持 | 不接受字符串；不支持整数之间的转换。 | 必填 |
 | `mask` | 选择参与转换的源元素 | tla.vector / None | 数据类型：<br>B1：int1<br>元素个数：与 `src` 相同 | None 表示全部参与；类型或元素个数不符时报错。 | None |
-| `round` | 舍入方式 | 编译期 tla.simd.ROUND 枚举 | ROUND.R / ROUND.A / ROUND.F / ROUND.C / ROUND.Z / ROUND.O | R：最近偶数；A：最近、半值远离零；F：向下；C：向上；Z：向零；O：舍入到奇数。支持范围取决于类型对和目标。 | ROUND.R |
+| `round` | 舍入方式 | 编译期 tla.simd.ROUND 枚举 | 按源、目标类型查阅 [round 支持表](#api-tla-simd-vcvt-round) | 各模式含义见 [round 语义表](#api-tla-simd-vcvt-round-modes)；ROUND.O 仅适用于本表的 float32 → float16。 | ROUND.R |
 | `sat` | 是否启用饱和转换 | 编译期 bool | False / True | True 将超出范围的有限值限制在目标类型范围内；仅对下表标注 sat 的转换生效。 | True |
 | `part` | 选择偶数或奇数位置 | 编译期 tla.simd.PART 枚举 | PART.EVEN / PART.ODD | 仅对下表标注 part 的转换生效。 | PART.EVEN |
 | `mode` | 未写入位置的处理方式 | 编译期 tla.simd.MODE 枚举 | MODE.ZEROING / MODE.MERGING | ZEROING：未写入位置填 0；MERGING：保留目标向量对应位置的原值，目标须已初始化。 | MODE.ZEROING |
@@ -704,7 +704,8 @@ def example(a_ub):
 | 源类型 | 目标类型 | 生效参数 |
 | --- | --- | --- |
 | float16 / bfloat16 | float32 | part |
-| float32 | float16 / bfloat16 | round、sat、part |
+| float32 | float16 | round、sat、part |
+| float32 | bfloat16 | round、sat、part |
 | int8 / uint8 | float16 | part |
 | int16 | float16 | round |
 | int16 | float32 | part |
@@ -715,6 +716,48 @@ def example(a_ub):
 | bfloat16 | int32 | round、sat、part |
 | float32 | int16 | round、sat、part |
 | float32 | int32 | round、sat |
+
+<a name="api-tla-simd-vcvt-round"></a>
+
+**round 支持表**
+
+下表依据本次评审提供的 ISA 第 13.1、13.2、13.4 节，覆盖上表的 16 个具体类型对。R / A / F / C / Z / O 分别表示对应的 `ROUND` 成员，含义见 [round 语义表](#api-tla-simd-vcvt-round-modes)。✓ 表示该转换支持此舍入模式，✗ 表示不支持；— 表示指令不使用 `#rnd`，调用时保持默认 `ROUND.R`，不执行额外舍入。目标与版本差异见 [SIMD-023](../tracking/simd.md#simd-023)。
+
+| 源类型 | 目标类型 | R | A | F | C | Z | O |
+| --- | --- | :---: | :---: | :---: | :---: | :---: | :---: |
+| float16 | float32 | — | — | — | — | — | — |
+| bfloat16 | float32 | — | — | — | — | — | — |
+| float32 | float16 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| float32 | bfloat16 | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| int8 | float16 | — | — | — | — | — | — |
+| uint8 | float16 | — | — | — | — | — | — |
+| int16 | float16 | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| int16 | float32 | — | — | — | — | — | — |
+| int32 | float32 | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| float16 | int8 | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| float16 | uint8 | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| float16 | int16 | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| float16 | int32 | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| bfloat16 | int32 | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| float32 | int16 | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| float32 | int32 | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+
+例如 `float32 → int32`、`float16 → int16` 只支持 R / A / F / C / Z，传入 `ROUND.O` 属于不支持的组合；`float32 → float16` 支持 O。非法组合的前置诊断进度见 [SIMD-023](../tracking/simd.md#simd-023)。
+
+<a name="api-tla-simd-vcvt-round-modes"></a>
+
+**round 语义表**
+
+| TLA 枚举 | ISA `#rnd` | 舍入语义 |
+| --- | --- | --- |
+| ROUND.R | `#r` / `000` | 舍入到最近的可表示值；恰好居中时选最低有效位为 0 的值（ties to even）。 |
+| ROUND.A | `#a` / `001` | 舍入到最近的可表示值；恰好居中时选远离零的值（ties away from zero）。 |
+| ROUND.F | `#f` / `010` | 向负无穷方向舍入（floor）。 |
+| ROUND.C | `#c` / `011` | 向正无穷方向舍入（ceil）。 |
+| ROUND.Z | `#z` / `100` | 向零方向截断（truncation）。 |
+| ROUND.O | `#o` / `101` | Von Neumann round-to-odd：精确可表示的值保持；发生精度损失时，向零截断后将保留尾数的最低有效位置 1。 |
+
+O 的“奇”指保留尾数的最低有效位为 1，不是“取最近值，中点取奇”。例如 `float32 → float16` 时，`1 + 2^-12` 在 O 模式下得到 `1 + 2^-10`，在 R 模式下得到 `1`；精确可表示的 `1` 在两种模式下都保持 `1`。舍入模式 `#rnd=#o` 与槽位选择 `#part=#o`（`PART.ODD`）是两个不同参数。
 
 uint8 ↔ float16 的元素位置仍待确认；FP8、64 位转换暂不列入支持范围，见 [SIMD-023](../tracking/simd.md#simd-023)。
 
